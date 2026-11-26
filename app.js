@@ -134,7 +134,11 @@
     return JSON.parse(m[0]);
   }
 
+  function loadScript(src) {
+    return new Promise((res, rej) => { const t = document.createElement('script'); t.src = src; t.crossOrigin = 'anonymous'; t.onload = res; t.onerror = () => rej(new Error('Skript konnte nicht geladen werden')); document.head.appendChild(t); });
+  }
   async function readWithTesseract(imgs) {
+    if (!window.Tesseract) await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
     if (!window.Tesseract) throw new Error('Texterkennung nicht geladen (offline?). Hinterlege einen API-Key in den Einstellungen.');
     let text = '';
     for (let i = 0; i < imgs.length; i++) {
@@ -150,7 +154,7 @@
   // ---------- Formular ----------
   function fillForm(d) {
     const f = $('#form');
-    FIELDS.forEach(k => { f.elements[k].value = (d && d[k]) ? String(d[k]).trim() : ''; });
+    FIELDS.forEach(k => { const v = d && d[k]; f.elements[k].value = (v && typeof v !== 'object') ? String(v).trim() : ''; });
   }
   function readForm() {
     const f = $('#form'); const o = {};
@@ -213,6 +217,19 @@
     addHistory(c);
     await deliver(vcf, fileName(c));
     status('Kontakt übergeben. Im Kontakte-Dialog auf „Neuen Kontakt erstellen“ tippen.', 'ok');
+  });
+
+  $('#shareBtn').addEventListener('click', async () => {
+    const c = readForm();
+    if (!c.firstName && !c.lastName && !c.company) { status('Mindestens Name oder Firma eintragen.', 'err'); return; }
+    const name = fileName(c);
+    const file = new File([toVCard(c, $('#withPhoto').checked ? state.cardThumb : null)], name, { type: 'text/vcard' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: name }); } catch (e) {}
+    } else {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+    }
   });
 
   $('#resetBtn').addEventListener('click', () => {
