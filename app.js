@@ -3,6 +3,7 @@
   const FIELDS = ['firstName','lastName','company','title','email','mobile','phone','fax','website','street','zip','city','country','note'];
   const state = { sides: 1, images: [null, null], cardThumb: null };
   const LS = { key: 'vk_api_key', model: 'vk_model', hist: 'vk_history' };
+  const DEFAULT_MODEL = 'claude-sonnet-5-5';
 
   // ---------- Seiten-Auswahl ----------
   $('#sidesSeg').addEventListener('click', e => {
@@ -81,16 +82,13 @@
     const imgs = state.images.slice(0, state.sides).filter(Boolean);
     $('#scanBtn').disabled = true;
     try {
-      let data;
       const key = localStorage.getItem(LS.key);
-      if (key) {
-        status('Lese Karte mit Claude aus …'); progress(0.3);
-        data = await readWithClaude(imgs, key);
-      } else {
-        data = await readWithTesseract(imgs);
-      }
+      if (!key) { openSettings('Kein API-Key auf diesem Gerät gespeichert. Ohne Key kann die App nicht auslesen. Hinweis iPhone: Safari und die App auf dem Home-Bildschirm speichern getrennt, den Key dort eintragen, wo du scannst.'); return; }
+      const model = localStorage.getItem(LS.model) || DEFAULT_MODEL;
+      status('Lese Karte mit Claude aus …'); progress(0.4);
+      const data = await readWithClaude(imgs, key);
       fillForm(data);
-      status('Fertig. Bitte kurz prüfen und speichern.', 'ok');
+      status('Ausgelesen mit Claude (' + model + '). Bitte kurz prüfen und speichern.', 'ok');
       $('#formBox').classList.remove('hide');
       $('#formBox').scrollIntoView({ behavior: 'smooth' });
     } catch (err) {
@@ -103,16 +101,16 @@
   });
 
   async function readWithClaude(imgs, key) {
-    const model = localStorage.getItem(LS.model) || 'claude-haiku-5-5';
+    const model = localStorage.getItem(LS.model) || DEFAULT_MODEL;
     const content = imgs.map((d, i) => ([
       { type: 'text', text: i === 0 ? 'Vorderseite:' : 'Rückseite:' },
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: d.split(',')[1] } }
     ])).flat();
     content.push({ type: 'text', text:
-      'Lies diese Visitenkarte aus (alle Seiten zusammen, eine Person). Antworte NUR mit einem JSON-Objekt, ohne Erklärung, mit genau diesen Schlüsseln (leerer String wenn nicht vorhanden): ' +
+      'Lies diese Visitenkarte aus (alle Seiten zusammen, eine Person). Das Foto kann schräg, gedreht oder unscharf sein, Logos können den Firmennamen enthalten. Der Personenname ist meist die größte oder hervorgehobene Zeile, die keine Firma ist. Antworte NUR mit einem JSON-Objekt, ohne Erklärung, mit genau diesen Schlüsseln (leerer String wenn nicht vorhanden): ' +
       'firstName, lastName, company, title, email, mobile, phone, fax, website, street, zip, city, country, note. ' +
       'Telefonnummern im internationalen Format mit +49 bzw. passender Landesvorwahl, ohne Leerzeichen. mobile = Handynummer, phone = Festnetz. ' +
-      'Akademische Titel (Dr., Prof.) gehören zum firstName-Präfix nicht, sondern in note. note: weitere relevante Infos wie zweite E-Mail, LinkedIn, Social Media, Slogan weglassen. country als deutscher Ländername.' });
+      'Akademische Titel (Dr., Prof.) nicht in firstName, sondern in note. note: weitere relevante Infos wie zweite E-Mail, LinkedIn, Social Media, Slogan weglassen. country als deutscher Ländername.' });
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
@@ -132,23 +130,6 @@
     const m = txt.match(/\{[\s\S]*\}/);
     if (!m) throw new Error('Keine verwertbare Antwort erhalten');
     return JSON.parse(m[0]);
-  }
-
-  function loadScript(src) {
-    return new Promise((res, rej) => { const t = document.createElement('script'); t.src = src; t.crossOrigin = 'anonymous'; t.onload = res; t.onerror = () => rej(new Error('Skript konnte nicht geladen werden')); document.head.appendChild(t); });
-  }
-  async function readWithTesseract(imgs) {
-    if (!window.Tesseract) await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
-    if (!window.Tesseract) throw new Error('Texterkennung nicht geladen (offline?). Hinterlege einen API-Key in den Einstellungen.');
-    let text = '';
-    for (let i = 0; i < imgs.length; i++) {
-      status(`Texterkennung Seite ${i + 1}/${imgs.length} … (beim ersten Mal lädt das Sprachpaket)`);
-      const res = await Tesseract.recognize(imgs[i], 'deu+eng', {
-        logger: m => { if (m.status === 'recognizing text') progress((i + m.progress) / imgs.length); }
-      });
-      text += '\n' + res.data.text;
-    }
-    return parseCardText(text);
   }
 
   // ---------- Formular ----------
@@ -269,16 +250,39 @@
 
   // ---------- Einstellungen ----------
   const dlg = $('#settings');
-  $('#openSettings').onclick = () => { $('#apiKey').value = localStorage.getItem(LS.key) || ''; $('#model').value = localStorage.getItem(LS.model) || ''; dlg.showModal(); };
+  function openSettings(msg) {
+    $('#apiKey').value = localStorage.getItem(LS.key) || '';
+    $('#model').value = localStorage.getItem(LS.model) || '';
+    $('#keyMsg').textContent = msg || ''; $('#keyMsg').className = 'status' + (msg ? ' err' : '');
+    dlg.showModal();
+  }
+  $('#openSettings').onclick = () => openSettings();
   $('#closeSettings').onclick = () => dlg.close();
   $('#saveSettings').onclick = () => {
     const k = $('#apiKey').value.trim(), m = $('#model').value.trim();
     k ? localStorage.setItem(LS.key, k) : localStorage.removeItem(LS.key);
     m ? localStorage.setItem(LS.model, m) : localStorage.removeItem(LS.model);
-    dlg.close(); status(k ? 'API-Key gespeichert. Auslesen läuft über Claude.' : 'Ohne Key: Offline-Texterkennung aktiv.', 'ok');
+    dlg.close(); renderKeyState();
   };
+  $('#testKey').onclick = async () => {
+    const k = $('#apiKey').value.trim(), m = $('#model').value.trim() || DEFAULT_MODEL;
+    const msg = $('#keyMsg');
+    if (!k) { msg.textContent = 'Bitte Key eintragen.'; msg.className = 'status err'; return; }
+    msg.textContent = 'Teste …'; msg.className = 'status';
+    try {
+      const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': k, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify({ model: m, max_tokens: 5, messages: [{ role: 'user', content: 'ok' }] }) });
+      if (r.ok) { msg.textContent = 'Key funktioniert mit ' + m + '. Jetzt Speichern drücken.'; msg.className = 'status ok'; }
+      else { const t = await r.text(); msg.textContent = 'Fehler ' + r.status + ': ' + t.slice(0, 160); msg.className = 'status err'; }
+    } catch (e) { msg.textContent = 'Keine Verbindung: ' + e.message; msg.className = 'status err'; }
+  };
+  function renderKeyState() {
+    const k = localStorage.getItem(LS.key);
+    $('#keyState').textContent = k ? 'Claude aktiv' : 'Kein Key';
+    $('#keyState').className = 'pill ' + (k ? 'on' : 'off');
+    if (!k) status('Erst unter ⚙︎ den API-Key eintragen, sonst kann nichts ausgelesen werden.', 'err'); else status('');
+  }
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   renderHist();
-  if (!localStorage.getItem(LS.key)) status('Tipp: Unter ⚙︎ einen API-Key hinterlegen, dann wird es deutlich genauer.');
+  renderKeyState();
 })();
