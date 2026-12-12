@@ -130,10 +130,11 @@
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: d.split(',')[1] } }
     ])).flat();
     content.push({ type: 'text', text:
-      'Lies diese Visitenkarte aus (alle Seiten zusammen, eine Person). Das Foto kann schräg, gedreht oder unscharf sein, Logos können den Firmennamen enthalten. Der Personenname ist meist die größte oder hervorgehobene Zeile, die keine Firma ist. Antworte NUR mit einem JSON-Objekt, ohne Erklärung, mit genau diesen Schlüsseln (leerer String wenn nicht vorhanden): ' +
-      'firstName, lastName, company, title, email, mobile, phone, fax, website, street, zip, city, country, note. ' +
-      'Telefonnummern im internationalen Format mit +49 bzw. passender Landesvorwahl, ohne Leerzeichen. mobile = Handynummer, phone = Festnetz. ' +
-      'Akademische Titel (Dr., Prof.) nicht in firstName, sondern in note. note: weitere relevante Infos wie zweite E-Mail, LinkedIn, Social Media, Slogan weglassen. country als deutscher Ländername.' });
+      'Lies die Kontaktdaten aus diesen Bildern aus (alle Bilder zusammen, eine Person). Das kann eine fotografierte Visitenkarte sein, aber auch ein Screenshot (z. B. Mail-Signatur, WhatsApp-Nachricht, Webseite) oder ein Foto aus der Mediathek. Das Foto kann schräg, gedreht, abgeschnitten oder unscharf sein, Logos können den Firmennamen enthalten. Bei abgeschnittenen Wörtern sinnvoll ergänzen (z. B. "nhaber" = Inhaber). ' +
+      'Trage die Daten über das Tool kontakt_speichern ein, leerer String wenn nicht vorhanden. ' +
+      'Telefonnummern im internationalen Format mit +49 bzw. passender Landesvorwahl, ohne Leerzeichen und ohne (0). mobile = Handynummer (in DE 015x, 016x, 017x), phone = Festnetz. ' +
+      'Akademische Titel (Dr., Prof.) nicht in firstName, sondern in note. note: weitere relevante Infos wie zweite E-Mail, LinkedIn, Social Media; Slogans weglassen. country als deutscher Ländername.' });
+    const props = {}; FIELDS.forEach(k => props[k] = { type: 'string' });
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
@@ -142,17 +143,25 @@
         'anthropic-version': '2023-06-01',
         'anthropic-dangerous-direct-browser-access': 'true'
       },
-      body: JSON.stringify({ model, max_tokens: 800, messages: [{ role: 'user', content }] })
+      body: JSON.stringify({
+        model, max_tokens: 1500,
+        tools: [{ name: 'kontakt_speichern', description: 'Speichert die ausgelesenen Kontaktdaten.', input_schema: { type: 'object', properties: props, required: FIELDS } }],
+        tool_choice: { type: 'tool', name: 'kontakt_speichern' },
+        messages: [{ role: 'user', content }]
+      })
     });
     if (!r.ok) {
       const t = await r.text();
       throw new Error('API ' + r.status + ': ' + t.slice(0, 200));
     }
     const j = await r.json();
+    const tool = (j.content || []).find(c => c.type === 'tool_use');
+    if (tool && tool.input && typeof tool.input === 'object') return tool.input;
     const txt = (j.content || []).map(c => c.text || '').join('');
     const m = txt.match(/\{[\s\S]*\}/);
-    if (!m) throw new Error('Keine verwertbare Antwort erhalten');
-    return JSON.parse(m[0]);
+    if (m) { try { return JSON.parse(m[0]); } catch {} }
+    if (j.stop_reason === 'max_tokens') throw new Error('Antwort abgeschnitten, bitte nochmal auslesen.');
+    throw new Error('Keine Kontaktdaten erkannt. Bild prüfen oder neu fotografieren.');
   }
 
   // ---------- Formular ----------
