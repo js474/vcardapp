@@ -16,23 +16,46 @@
     updateScanBtn();
   });
 
-  // ---------- Fotos ----------
+  // ---------- Fotos (Kamera oder Mediathek) ----------
+  let lastSrc = 'cam';
+  async function setShot(i, f) {
+    const box = $('#shot' + i);
+    const dataUrl = await downscale(f, 1600, 0.85);
+    state.images[i] = dataUrl;
+    let img = box.querySelector('img');
+    if (!img) { img = document.createElement('img'); box.appendChild(img); }
+    img.src = dataUrl;
+    box.classList.add('has');
+    if (i === 0) state.cardThumb = await downscaleUrl(dataUrl, 480, 0.7);
+  }
   [0, 1].forEach(i => {
     const box = $('#shot' + i);
-    const input = box.querySelector('input');
-    input.addEventListener('change', async () => {
-      const f = input.files[0]; if (!f) return;
-      const dataUrl = await downscale(f, 1600, 0.85);
-      state.images[i] = dataUrl;
-      let img = box.querySelector('img');
-      if (!img) { img = document.createElement('img'); box.appendChild(img); }
-      img.src = dataUrl;
-      box.classList.add('has');
-      if (i === 0) state.cardThumb = await downscaleUrl(dataUrl, 480, 0.7);
-      updateScanBtn();
-      // Bei 2 Seiten direkt zur Rückseite springen
-      if (i === 0 && state.sides === 2 && !state.images[1]) setTimeout(() => $('#shot1 input').click(), 250);
+    const inputs = { cam: box.querySelector('input[data-src="cam"]'), lib: box.querySelector('input[data-src="lib"]') };
+    box.querySelector('.pick .cam').addEventListener('click', e => { e.stopPropagation(); inputs.cam.click(); });
+    box.querySelector('.pick .lib').addEventListener('click', e => {
+      e.stopPropagation();
+      // Vorderseite bei 2 Seiten: beide Bilder auf einmal wählbar
+      inputs.lib.multiple = (i === 0 && state.sides === 2 && !state.images[1]);
+      inputs.lib.click();
     });
+    // Tippen aufs leere Feld = Kamera, wie bisher
+    box.addEventListener('click', e => { if (box.classList.contains('has') || e.target.closest('button, input')) return; inputs.cam.click(); });
+    Object.entries(inputs).forEach(([src, input]) => input.addEventListener('change', async () => {
+      const files = [...input.files]; input.value = '';
+      if (!files.length) return;
+      lastSrc = src;
+      try {
+        status('');
+        await setShot(i, files[0]);
+        if (i === 0 && files[1] && state.sides === 2) await setShot(1, files[1]);
+      } catch (err) {
+        console.error(err);
+        status('Bild konnte nicht geladen werden. Bitte als JPG/PNG wählen oder neu fotografieren.', 'err');
+      }
+      updateScanBtn();
+      // Bei 2 Seiten direkt zur Rückseite, mit derselben Quelle wie vorne
+      if (i === 0 && state.sides === 2 && !state.images[1]) setTimeout(() => $('#shot1 .pick .' + lastSrc).click(), 250);
+    }));
     box.querySelector('.x').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); clearShot(i); updateScanBtn(); });
   });
 
@@ -41,7 +64,7 @@
     state.images[i] = null;
     box.classList.remove('has');
     const img = box.querySelector('img'); if (img) img.remove();
-    box.querySelector('input').value = '';
+    box.querySelectorAll('input').forEach(x => x.value = '');
     if (i === 0) state.cardThumb = null;
   }
   function updateScanBtn() {
